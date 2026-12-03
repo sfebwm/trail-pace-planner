@@ -1,0 +1,247 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trail Pace Planner</title>
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0;background:#101713;color:#edf4ed;
+  font-family:-apple-system,BlinkMacSystemFont,sans-serif;
+}
+header{padding:26px 20px;background:#19251e;border-bottom:1px solid #34453a}
+h1{font-size:25px;margin:0;letter-spacing:1px}
+.sub{color:#9bad9e;font-size:12px;margin-top:7px}
+main{max-width:760px;margin:auto;padding:18px}
+.card{
+  background:#1a251f;border:1px solid #35453a;
+  border-radius:14px;padding:18px;margin-bottom:16px;
+}
+h2{font-size:15px;margin:0 0 16px;color:#b6d4bd}
+label{display:block;font-size:12px;color:#9bad9e;margin:12px 0 6px}
+input{
+  width:100%;padding:13px;border-radius:8px;
+  background:#101713;color:white;border:1px solid #405347;
+  font-size:16px;
+}
+button{
+  border:0;border-radius:8px;padding:13px 18px;
+  background:#a5d6a7;color:#102016;font-weight:bold;
+  font-size:14px;width:100%;margin-top:12px;
+}
+button:disabled{opacity:.5}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.metric{background:#101713;padding:13px;border-radius:9px}
+.metric small{color:#91a395;font-size:11px}
+.metric strong{display:block;font-size:23px;margin-top:6px}
+.unit{font-size:11px;color:#9bad9e}
+canvas{width:100%;height:190px;display:block}
+.note{font-size:12px;color:#9bad9e;line-height:1.7}
+.result{font-size:30px;font-weight:bold;color:#a5d6a7}
+footer{text-align:center;color:#687a6c;font-size:11px;padding:20px}
+</style>
+</head>
+<body>
+<header>
+  <h1>TRAIL PACE PLANNER</h1>
+  <div class="sub">PERSONAL TRAIL RUNNING RACE STRATEGY</div>
+</header>
+
+<main>
+<section class="card">
+  <h2>01 / COURSE DATA</h2>
+  <label>匯入 GPX 路線檔</label>
+  <input type="file" id="gpx" accept=".gpx,application/gpx+xml">
+  <p class="note" id="status">請選擇一個 GPX 檔案開始分析。</p>
+  <div class="grid">
+    <div class="metric"><small>距離 DISTANCE</small><strong id="distance">--</strong><span class="unit">km</span></div>
+    <div class="metric"><small>總爬升 ASCENT</small><strong id="ascent">--</strong><span class="unit">m</span></div>
+    <div class="metric"><small>總下降 DESCENT</small><strong id="descent">--</strong><span class="unit">m</span></div>
+    <div class="metric"><small>最高海拔 MAX</small><strong id="maxalt">--</strong><span class="unit">m</span></div>
+  </div>
+</section>
+
+<section class="card">
+  <h2>02 / ELEVATION PROFILE</h2>
+  <canvas id="chart"></canvas>
+  <p class="note">GPX 海拔剖面圖。橫軸為距離，縱軸為海拔。</p>
+</section>
+
+<section class="card">
+  <h2>03 / RACE TARGET</h2>
+  <label>目標完賽時間（小時）</label>
+  <input id="hours" type="number" min="0.1" step="0.5" placeholder="例如：8">
+  <label>預估 CP 停留總時間（分鐘）</label>
+  <input id="stops" type="number" min="0" value="0">
+  <button id="calculate">計算目標配速</button>
+</section>
+
+<section class="card">
+  <h2>04 / PACE ANALYSIS</h2>
+  <div class="metric">
+    <small>REQUIRED EPH</small>
+    <div class="result" id="eph">--</div>
+    <span class="unit">km-effort / hour</span>
+  </div>
+  <div class="grid" style="margin-top:10px">
+    <div class="metric"><small>有效移動時間</small><strong id="moving">--</strong><span class="unit">小時</span></div>
+    <div class="metric"><small>平均公里配速</small><strong id="pace">--</strong><span class="unit">min/km</span></div>
+  </div>
+  <p class="note" id="explain">匯入 GPX 並輸入目標時間後，即可計算。</p>
+</section>
+</main>
+
+<footer>TRAIL PACE PLANNER · VERSION 1.0</footer>
+
+<script>
+let course=null;
+
+const $=id=>document.getElementById(id);
+
+function haversine(a,b){
+  const rad=Math.PI/180;
+  const dLat=(b.lat-a.lat)*rad;
+  const dLon=(b.lon-a.lon)*rad;
+  const x=Math.sin(dLat/2)**2+
+    Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*
+    Math.sin(dLon/2)**2;
+  return 6371*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
+}
+
+function analyze(points){
+  let distance=0,up=0,down=0;
+  let maxalt=-Infinity;
+  let profile=[];
+  let previous=points[0].ele;
+  let filtered=previous;
+
+  points.forEach((p,i)=>{
+    maxalt=Math.max(maxalt,p.ele);
+    if(i>0){
+      distance+=haversine(points[i-1],p);
+      // 簡單海拔平滑，減少 GPS 雜訊
+      filtered=filtered*0.7+p.ele*0.3;
+      const diff=filtered-previous;
+      if(diff>3)up+=diff;
+      if(diff< -3)down-=diff;
+      previous=filtered;
+    }
+    profile.push({d:distance,e:p.ele});
+  });
+
+  return {distance,up,down,maxalt,profile};
+}
+
+function draw(profile){
+  const c=$("chart");
+  const rect=c.getBoundingClientRect();
+  const ratio=window.devicePixelRatio||1;
+  c.width=rect.width*ratio;
+  c.height=190*ratio;
+  const ctx=c.getContext("2d");
+  ctx.scale(ratio,ratio);
+  const w=rect.width,h=190;
+  const pad=28;
+  const min=Math.min(...profile.map(p=>p.e));
+  const max=Math.max(...profile.map(p=>p.e));
+  const range=Math.max(1,max-min);
+  ctx.strokeStyle="#405347";
+  ctx.lineWidth=1;
+  ctx.beginPath();
+  ctx.moveTo(pad,10);
+  ctx.lineTo(pad,h-pad);
+  ctx.lineTo(w-5,h-pad);
+  ctx.stroke();
+
+  ctx.beginPath();
+  profile.forEach((p,i)=>{
+    const x=pad+(p.d/profile[profile.length-1].d)*(w-pad-8);
+    const y=10+(max-p.e)/range*(h-pad-15);
+    if(i===0)ctx.moveTo(x,y);
+    else ctx.lineTo(x,y);
+  });
+  ctx.strokeStyle="#a5d6a7";
+  ctx.lineWidth=2;
+  ctx.stroke();
+
+  ctx.lineTo(w-8,h-pad);
+  ctx.lineTo(pad,h-pad);
+  ctx.closePath();
+  ctx.fillStyle="rgba(165,214,167,.12)";
+  ctx.fill();
+  ctx.fillStyle="#9bad9e";
+  ctx.font="10px sans-serif";
+  ctx.fillText(Math.round(max)+" m",pad+4,12);
+  ctx.fillText(Math.round(min)+" m",pad+4,h-5);
+  ctx.fillText("0 km",pad,h-5);
+  ctx.fillText(profile[profile.length-1].d.toFixed(1)+" km",w-55,h-5);
+}
+
+$("gpx").addEventListener("change",async event=>{
+  const file=event.target.files[0];
+  if(!file)return;
+  try{
+    const xml=new DOMParser().parseFromString(
+      await file.text(),"application/xml"
+    );
+    if(xml.querySelector("parsererror"))throw Error("GPX 格式錯誤");
+
+    const nodes=[...xml.querySelectorAll("trkpt, rtept")];
+    const points=nodes.map(n=>({
+      lat:Number(n.getAttribute("lat")),
+      lon:Number(n.getAttribute("lon")),
+      ele:Number(n.querySelector("ele")?.textContent)
+    })).filter(p=>
+      Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&
+      Number.isFinite(p.ele)
+    );
+
+    if(points.length<2)throw Error("沒有足夠的有效 GPS 與海拔資料");
+
+    course=analyze(points);
+    $("distance").textContent=course.distance.toFixed(2);
+    $("ascent").textContent=Math.round(course.up);
+    $("descent").textContent=Math.round(course.down);
+    $("maxalt").textContent=Math.round(course.maxalt);
+    $("status").textContent=
+      "成功讀取："+file.name+"（"+points.length+" 個點）";
+    draw(course.profile);
+  }catch(e){
+    $("status").textContent="讀取失敗："+e.message;
+  }
+});
+
+$("calculate").addEventListener("click",()=>{
+  if(!course){
+    $("explain").textContent="請先匯入 GPX。";
+    return;
+  }
+  const hours=Number($("hours").value);
+  const stops=Number($("stops").value)||0;
+  if(!Number.isFinite(hours)||hours<=0||stops<0){
+    $("explain").textContent="請輸入有效的時間。";
+    return;
+  }
+  const moving=hours-stops/60;
+  if(moving<=0){
+    $("explain").textContent="停留時間必須小於目標完賽時間。";
+    return;
+  }
+
+  const effort=course.distance+course.up/100;
+  const eph=effort/moving;
+  const pace=moving*60/course.distance;
+
+  $("eph").textContent=eph.toFixed(2);
+  $("moving").textContent=moving.toFixed(2);
+  $("pace").textContent=
+    Math.floor(pace)+":"+String(Math.round((pace%1)*60)%60).padStart(2,"0");
+  $("explain").textContent=
+    "總等效距離："+effort.toFixed(2)+
+    " km-effort。已扣除 CP 停留時間。此為整場平均目標值，並非每段實際配速。";
+});
+</script>
+</body>
+</html>
