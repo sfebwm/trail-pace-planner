@@ -110,29 +110,75 @@ function haversine(a,b){
   return 6371*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
 }
 
-function analyze(points){
-  let distance=0,up=0,down=0;
-  let maxalt=-Infinity;
-  let profile=[];
-  let previous=points[0].ele;
-  let filtered=previous;
 
-  points.forEach((p,i)=>{
-    maxalt=Math.max(maxalt,p.ele);
-    if(i>0){
-      distance+=haversine(points[i-1],p);
-      // 簡單海拔平滑，減少 GPS 雜訊
-      filtered=filtered*0.7+p.ele*0.3;
-      const diff=filtered-previous;
-      if(diff>3)up+=diff;
-      if(diff< -3)down-=diff;
-      previous=filtered;
-    }
-    profile.push({d:distance,e:p.ele});
+function analyze(points){
+  // 1. 計算每個 GPX 點的累積距離
+  let track=[{d:0,e:points[0].ele}];
+  let total=0;
+
+  for(let i=1;i<points.length;i++){
+    total+=haversine(points[i-1],points[i]);
+    track.push({d:total*1000,e:points[i].ele});
+  }
+
+  // 2. 每 10 公尺重新取樣一次海拔
+  let sampled=[];
+  let j=0;
+
+  for(let d=0;d<total*1000;d+=10){
+    while(j<track.length-2 && track[j+1].d<d) j++;
+
+    const a=track[j];
+    const b=track[j+1];
+    const ratio=b.d===a.d?0:(d-a.d)/(b.d-a.d);
+
+    sampled.push({
+      d:d/1000,
+      e:a.e+(b.e-a.e)*ratio
+    });
+  }
+
+  sampled.push({
+    d:total,
+    e:track[track.length-1].e
   });
 
-  return {distance,up,down,maxalt,profile};
+  // 3. 三點移動平均，降低海拔雜訊
+  let smooth=sampled.map((p,i)=>{
+    const start=Math.max(0,i-1);
+    const end=Math.min(sampled.length-1,i+1);
+    let sum=0;
+
+    for(let k=start;k<=end;k++){
+      sum+=sampled[k].e;
+    }
+
+    return {
+      d:p.d,
+      e:sum/(end-start+1)
+    };
+  });
+
+  // 4. 累計爬升與下降
+  let up=0;
+  let down=0;
+
+  for(let i=1;i<smooth.length;i++){
+    const diff=smooth[i].e-smooth[i-1].e;
+
+    if(diff>0) up+=diff;
+    else down-=diff;
+  }
+
+  return {
+    distance:total,
+    up:up,
+    down:down,
+    maxalt:Math.max(...points.map(p=>p.e)),
+    profile:smooth
+  };
 }
+
 
 function draw(profile){
   const c=$("chart");
