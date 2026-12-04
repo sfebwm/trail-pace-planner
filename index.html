@@ -273,6 +273,9 @@ $("gpx").addEventListener("change",async event=>{
     course=analyze(points);
     $("distance").textContent=course.distance.toFixed(2);
     $("ascent").textContent=Math.round(course.up);
+    $("ascentCompare").textContent=
+  "舊版三點平均："+Math.round(course.legacyUp)+
+  " m；新版約 100 m 中位數濾波："+Math.round(course.up)+" m。";
     $("descent").textContent=Math.round(course.down);
     $("maxalt").textContent=Math.round(course.maxalt);
     $("status").textContent=
