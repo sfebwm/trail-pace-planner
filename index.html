@@ -112,7 +112,7 @@ function haversine(a,b){
 
 
 function analyze(points){
-  // 1. 計算每個 GPX 點的累積距離
+  // 1. 計算累積距離
   let track=[{d:0,e:points[0].ele}];
   let total=0;
 
@@ -121,7 +121,7 @@ function analyze(points){
     track.push({d:total*1000,e:points[i].ele});
   }
 
-  // 2. 每 10 公尺重新取樣一次海拔
+  // 2. 每 10 公尺取樣
   let sampled=[];
   let j=0;
 
@@ -143,8 +143,8 @@ function analyze(points){
     e:track[track.length-1].e
   });
 
-  // 3. 三點移動平均，降低海拔雜訊
-  let smooth=sampled.map((p,i)=>{
+  // 3. 舊版：三點移動平均
+  let oldSmooth=sampled.map((p,i)=>{
     const start=Math.max(0,i-1);
     const end=Math.min(sampled.length-1,i+1);
     let sum=0;
@@ -153,13 +153,33 @@ function analyze(points){
       sum+=sampled[k].e;
     }
 
+    return {d:p.d,e:sum/(end-start+1)};
+  });
+
+  let legacyUp=0;
+
+  for(let i=1;i<oldSmooth.length;i++){
+    const diff=oldSmooth[i].e-oldSmooth[i-1].e;
+    if(diff>0) legacyUp+=diff;
+  }
+
+  // 4. 新版：約 100 公尺中位數濾波
+  let smooth=sampled.map((p,i)=>{
+    const start=Math.max(0,i-5);
+    const end=Math.min(sampled.length-1,i+5);
+
+    const values=sampled
+      .slice(start,end+1)
+      .map(x=>x.e)
+      .sort((a,b)=>a-b);
+
     return {
       d:p.d,
-      e:sum/(end-start+1)
+      e:values[Math.floor(values.length/2)]
     };
   });
 
-  // 4. 累計爬升與下降
+  // 5. 累計新版爬升與下降
   let up=0;
   let down=0;
 
@@ -174,6 +194,7 @@ function analyze(points){
     distance:total,
     up:up,
     down:down,
+    legacyUp:legacyUp,
     maxalt:Math.max(...points.map(p=>p.ele)),
     profile:smooth
   };
